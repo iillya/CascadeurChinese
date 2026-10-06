@@ -70,7 +70,6 @@ if errorlevel 1 exit /b 1
 copy /Y "%ROOT%\translations\numeric_templates.json" "%OUT%\translations\numeric_templates.json" >nul
 if errorlevel 1 exit /b 1
 
-if "%~1"=="--runtime-only" exit /b 0
 echo === Packing distributable installer ===
 if /I "%~1"=="--runtime-only" exit /b 0
 call "%~dp0build_inno.bat" --package-only

@@ -1230,7 +1230,9 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, void*)
 {
     if (reason == DLL_PROCESS_ATTACH) {
         g_self = module; DisableThreadLibraryCalls(module);
-        if (HANDLE thread = CreateThread(nullptr, 0, initialize, nullptr, 0, nullptr)) CloseHandle(thread);
+        HANDLE thread = CreateThread(nullptr, 0, initialize, nullptr, 0, nullptr);
+        if (!thread) return FALSE;
+        CloseHandle(thread);
     }
     return TRUE;
 }
