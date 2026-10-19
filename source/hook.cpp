@@ -53,7 +53,7 @@
 #include "deep_capture.h"
 
 extern "C" __declspec(dllexport) int __cdecl cascadeur_localizer_api_version() { return 1; }
-extern "C" __declspec(dllexport) const char* __cdecl cascadeur_localizer_version() { return "1.0.0"; }
+extern "C" __declspec(dllexport) const char* __cdecl cascadeur_localizer_version() { return "1.0.3"; }
 
 namespace {
 HMODULE g_self = nullptr;
