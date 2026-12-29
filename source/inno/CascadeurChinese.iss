@@ -12,8 +12,10 @@
 #endif
 
 [Setup]
-AppId={#ProductId}
+AppId={code:InstallInstanceId}
+UsePreviousLanguage=no
 AppName={#ProductName}
+UninstallDisplayName={#ProductName}{code:ShortcutSuffix}
 AppVersion={#PackageVersion}
 VersionInfoVersion={#PackageVersion}
 VersionInfoProductVersion={#PackageVersion}
@@ -75,8 +77,8 @@ Source: "{#SupportDll}"; DestDir: "{app}\ChineseLauncher\.inno"; DestName: "supp
 
 [Icons]
 #ifndef TestMode
-Name: "{autodesktop}\Cascadeur 中文版"; Filename: "{app}\ChineseLauncher\CascadeurChineseLauncher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\ChineseLauncher\CascadeurChineseLauncher.exe"; IconIndex: 0; Tasks: desktopicon
-Name: "{autoprograms}\Cascadeur 中文版"; Filename: "{app}\ChineseLauncher\CascadeurChineseLauncher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\ChineseLauncher\CascadeurChineseLauncher.exe"; IconIndex: 0; Tasks: startmenuicon
+Name: "{autodesktop}\Cascadeur 中文版{code:ShortcutSuffix}"; Filename: "{app}\ChineseLauncher\CascadeurChineseLauncher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\ChineseLauncher\CascadeurChineseLauncher.exe"; IconIndex: 0; Tasks: desktopicon
+Name: "{autoprograms}\Cascadeur 中文版{code:ShortcutSuffix}"; Filename: "{app}\ChineseLauncher\CascadeurChineseLauncher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\ChineseLauncher\CascadeurChineseLauncher.exe"; IconIndex: 0; Tasks: startmenuicon
 #endif
 
 [UninstallDelete]
@@ -153,6 +155,9 @@ begin
   else Result := Buffer;
 end;
 
+#include "install_instance.iss"
+#define ManagedPathLibrary "support.dll"
+#include "install_paths.iss"
 #include "install_policy.iss"
 
 function ValidateDirectory(Directory: String): String;
@@ -177,11 +182,10 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  PreviousDir, Command, ExistingOwner: String;
+  Command, ExistingOwner: String;
   #ifndef TestMode
   Owner, Message: String;
   #endif
-  RegistryRoot: Integer;
 begin
   InstallWarnings := '';
   AssociationReady := True;
@@ -202,17 +206,7 @@ begin
     Result := 'ChineseLauncher 的安装记录属于另一安装器，已停止覆盖。';
     Exit;
   end;
-  RegistryRoot := HKLM64;
-  #ifdef TestMode
-  RegistryRoot := HKCU;
-  #endif
-  if RegQueryStringValue(RegistryRoot,
-    'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#ProductId}_is1',
-    'InstallLocation', PreviousDir) and
-    (CompareText(RemoveBackslashUnlessRoot(PreviousDir), RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) <> 0) then begin
-    Result := '当前安装器一次只管理一个 Cascadeur 目录。请先卸载旧目录中的中文补丁，再更换安装位置。';
-    Exit;
-  end;
+  SelectInstallInstance;
   if RegQueryStringValue(HKLM64, 'Software\Classes\{#AssocId}\shell\open\command', '', Command) and
     (Command <> LauncherCommand) then begin
     AddInstallWarning('旧版打开方式已指向其他位置，保留已有注册。');
@@ -221,7 +215,7 @@ begin
   LegacySid := GetIniString('Install', 'LegacyOwnerSid', '', StateFile);
   ProxySid := GetIniString('Install', 'ProxyOwnerSid', '', StateFile);
   #ifndef TestMode
-  if WizardIsTaskSelected('fileassoc') then begin
+  if SharedAssociationAvailable and WizardIsTaskSelected('fileassoc') then begin
     SetLength(Owner, 185);
     SetLength(Message, 1024);
     if not PlanProxy(ExpandConstant('{app}'), Owner, 185, Message, 1024) then begin
@@ -244,7 +238,7 @@ begin
     if LegacyReady then LegacySid := BufferText(Owner);
   end;
   #endif
-  Result := EnsureInstallStopped(ExpandConstant('{app}'));
+  Result := EnsureInstallReady(ExpandConstant('{app}'));
 end;
 
 procedure BackupExistingPayload;
@@ -265,6 +259,7 @@ begin
           Backup := Base + '-' + IntToStr(Suffix);
         end;
       end;
+      RequireInstallDirectory(Backup);
       Target := Backup + '\' + PayloadNames[I];
       if not ForceDirectories(ExtractFileDir(Target)) or not CopyFile(Source, Target, True) or
         (GetSHA256OfFile(Source) <> GetSHA256OfFile(Target)) then
@@ -284,13 +279,12 @@ var
   Message: String;
 begin
   if CurStep = ssInstall then begin
-    if EnsureInstallStopped(ExpandConstant('{app}')) <> '' then
-      RaiseException('尚未安全关闭目标软件，未开始替换汉化文件。');
+    RequireInstallReady(ExpandConstant('{app}'));
     #ifndef TestMode
-    if FileExists(ExpandConstant('{userdesktop}\Cascadeur 中文版.lnk')) and
+    if (InstallShortcutSuffix = '') and FileExists(ExpandConstant('{userdesktop}\Cascadeur 中文版.lnk')) and
       not DeleteFile(ExpandConstant('{userdesktop}\Cascadeur 中文版.lnk')) then
       AddInstallWarning('无法清理旧版当前用户桌面快捷方式，请关闭占用程序后重试。');
-    if FileExists(ExpandConstant('{userprograms}\Cascadeur 中文版.lnk')) and
+    if (InstallShortcutSuffix = '') and FileExists(ExpandConstant('{userprograms}\Cascadeur 中文版.lnk')) and
       not DeleteFile(ExpandConstant('{userprograms}\Cascadeur 中文版.lnk')) then
       AddInstallWarning('无法清理旧版当前用户开始菜单快捷方式，请关闭占用程序后重试。');
     #endif
@@ -300,17 +294,20 @@ begin
     DeleteIniSection('Hashes', StateFile);
     if not SetIniString('Install', 'Owner', '{#ProductId}', StateFile) or
       not SetIniString('Install', 'LegacyOwnerSid', LegacySid, StateFile) or
-      not SetIniString('Install', 'SettingsPath', SettingsPath, StateFile) or
-      not SetIniString('Install', 'ProxyOwnerSid', ProxySid, StateFile) then
+      not SetIniString('Install', 'SettingsPath', SettingsPath, StateFile) then
       RaiseException('文件已安装，但安装记录无法保存；请保留日志并重新运行安装器。');
       { Remove the old Experimental uninstall record so two installers cannot
         later try to uninstall the same shared ChineseLauncher folder. }
-      RegDeleteKeyIncludingSubkeys(HKLM64,
-        'Software\Microsoft\Windows\CurrentVersion\Uninstall\CascadeurChinese.Inno.Experimental_is1');
+      RemoveMatchingLegacyRegistration('Software\Microsoft\Windows\CurrentVersion\Uninstall\CascadeurChinese.Inno.Experimental_is1');
     #ifndef TestMode
-    if LegacyReady and (LegacySid <> '') and not RestoreLegacySetup(LegacySid, InstallRoot + '\CascadeurChineseLauncher.exe') then
+    if SharedAssociationAvailable and LegacyReady and (LegacySid <> '') and not RestoreLegacySetup(LegacySid, InstallRoot + '\CascadeurChineseLauncher.exe') then
       AddInstallWarning('旧版工程关联恢复失败，已保留恢复记录。');
-    if WizardIsTaskSelected('fileassoc') and AssociationReady then begin
+    if SharedAssociationAvailable and WizardIsTaskSelected('fileassoc') and AssociationReady then
+      if not SetIniString('Install', 'ProxyOwnerSid', ProxySid, StateFile) then begin
+        AssociationReady := False;
+        AddInstallWarning('无法保存工程关联恢复记录，已保留原关联。');
+      end;
+    if SharedAssociationAvailable and WizardIsTaskSelected('fileassoc') and AssociationReady then begin
       SetLength(Message, 1024);
       if not ApplyProxy(ExpandConstant('{app}'), ProxySid, Message, 1024) then
         AddInstallWarning(BufferText(Message) + #13#10 + '汉化文件已安装；请保留安装目录和日志，请勿删除安装目录。')
@@ -320,12 +317,13 @@ begin
     { Upgrade snapshots are transactional only. A successful installation
       keeps exactly the new package payload and removes all prior snapshots. }
     try
-      CleanupInstallerBackups;
+      if BackupCleanupAllowed(InstallRoot) then CleanupInstallerBackups
+      else AddInstallWarning('旧备份目录结构异常，已保留备份。');
     except
       AddInstallWarning(GetExceptionMessage);
     end;
-    if not SetIniString('Install', 'ProxyOwnerSid', ProxySid, StateFile) then
-      RaiseException('文件已安装，但关联恢复记录无法保存，请保留日志和安装目录。');
+    if not SharedAssociationAvailable and WizardIsTaskSelected('fileassoc') then
+      AddInstallWarning('已保留其他安装目录的工程关联，可用此目录的中文快捷方式启动。');
     FinishInstallPolicy;
   end;
 end;

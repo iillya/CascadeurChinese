@@ -43,9 +43,10 @@ begin
     if CompareText(ParamStr(I), '/FORCEINSTALL') = 0 then Result := True;
 end;
 
-function EnsureInstallStopped(Directory: String): String;
-var State, Answer: Integer; Message: String; Stopped: Cardinal;
+function EnsureInstallReady(Directory: String): String;
+var ForceAttempted: Boolean; State, Answer: Integer; Message, Locked: String; Stopped: Cardinal;
 begin
+  ForceAttempted := False;
   Result := '';
   repeat
     Result := '';
@@ -54,26 +55,31 @@ begin
       Result := BufferText(Message);
       Exit;
     end;
+    Locked := '';
+    Result := CheckManagedList(Directory, PayloadNames, Locked);
+    if Result <> '' then Exit;
+    if Locked = '' then Exit;
+    Result := '有待替换的汉化文件正在使用：' + Locked + #13#10 +
+      '请保存工程并关闭占用程序，然后重试。';
     State := QueryInstallProcesses(Directory);
-    if State = 0 then Exit;
-    if State < 0 then begin
-      Result := '无法确认目标软件的运行状态，请检查进程访问权限后重新检测。';
+    Log('Process detection after confirmed file conflict: ' + IntToStr(State));
+    if State <> 1 then begin
       if WizardSilent then Exit;
       if SuppressibleMsgBox(Result, mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY then Continue;
       Exit;
     end;
     Answer := IDCANCEL;
-    if ForceInstallRequested then Answer := IDYES
+    if ForceInstallRequested and not ForceAttempted then Answer := IDYES
     else if not WizardSilent then
-      Answer := SuppressibleMsgBox('所选目录的软件或中文启动器正在运行。' + #13#10#13#10 +
+      Answer := SuppressibleMsgBox('待替换文件正在使用：' + Locked + #13#10#13#10 +
         '强制关闭会丢失未保存的工程，请先保存。' + #13#10 +
         '是：强制关闭并继续；否：重新检测；取消：返回安装向导。',
         mbConfirmation, MB_YESNOCANCEL or MB_DEFBUTTON2, IDCANCEL);
     if Answer = IDNO then Continue;
     if Answer <> IDYES then begin
-      Result := '目标软件仍在运行，尚未替换汉化文件。保存并关闭后可重新安装。';
       Exit;
     end;
+    ForceAttempted := True;
     Stopped := 0;
     SetLength(Message, 1024);
     if not StopInstallProcesses(Directory, Stopped, Message, 1024) then begin
@@ -83,6 +89,13 @@ begin
       Exit;
     end;
     Log('Explicit force-close consent; target processes stopped: ' + IntToStr(Stopped));
-    { Revalidate identity, compatibility and state after closing. }
+    { Recheck actual file access after explicit process closure. }
   until False;
+end;
+
+procedure RequireInstallReady(Directory: String);
+var Detail: String;
+begin
+  Detail := EnsureInstallReady(Directory);
+  if Detail <> '' then RaiseException(Detail);
 end;
